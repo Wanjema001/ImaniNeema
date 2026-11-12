@@ -1,7 +1,8 @@
 {
   "expo": {
     "name": "ImaniNeema",
-    "slug": "ImaniNeema",
+    "slug": "imanineema",
+    "scheme": "imanineema",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -19,6 +20,13 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "@react-native-community/datetimepicker"
+    ],
+    "experiments": {
+      "typedRoutes": true
     }
   }
 }
