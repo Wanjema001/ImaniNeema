@@ -7,21 +7,20 @@ export default function TenantsScreen() {
   const [tenants, setTenants] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  async function fetchTenants() {
-    // Fetch users who have the role of TENANT
-        const { data, error } = await supabase
+    async function fetchTenants() {
+    const { data, error } = await supabase
       .from('users')
       .select('*')
       .eq('role', 'TENANT')
-      .eq('is_active', true) // <-- ADD THIS
+      .eq('is_active', true) // <-- THIS IS CRUCIAL: Only show active tenants
       .order('full_name', { ascending: true });
-      
+
     if (!error && data) {
       setTenants(data);
     }
     setLoading(false);
   }
-
+  
   useFocusEffect(
     useCallback(() => {
       fetchTenants();

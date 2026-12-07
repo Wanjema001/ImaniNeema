@@ -1,36 +1,47 @@
 import { useEffect, useState } from 'react';
 import { Tabs } from 'expo-router';
-import { Text } from 'react-native';
+import { Text, View, ActivityIndicator } from 'react-native';
 import { supabase } from '../../supabase';
 
 export default function TabsLayout() {
   const [role, setRole] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function getRole() {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        const { data } = await supabase.from('users').select('role').eq('id', user.id).single();
-        if (data) setRole(data.role);
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user) {
+          const { data } = await supabase.from('users').select('role').eq('id', user.id).single();
+          if (data) setRole(data.role);
+        }
+      } catch (error) {
+        console.log("Error fetching role:", error);
+      } finally {
+        setLoading(false);
       }
     }
     getRole();
   }, []);
 
+  if (loading) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#fff' }}>
+        <ActivityIndicator size="large" color="#1e40af" />
+      </View>
+    );
+  }
+
   return (
     <Tabs screenOptions={{ headerShown: false, tabBarActiveTintColor: '#1e40af' }}>
-      
-      {/* Only show Admin tab if the user is ADMIN or SUPER_ADMIN */}
       <Tabs.Screen
         name="admin"
         options={{
           title: 'Admin',
-          href: (role === 'ADMIN' || role === 'SUPER_ADMIN') ? '/admin' : null, // null hides the tab
+          href: (role === 'ADMIN' || role === 'SUPER_ADMIN') ? '/superadmin-portal/dashboard' : null,
           tabBarIcon: ({ color }) => <Text style={{ color }}>🏢</Text>,
         }}
       />
-
-      {/* Only show Landlord tab if the user is LANDLORD */}
       <Tabs.Screen
         name="landlord"
         options={{
@@ -39,8 +50,6 @@ export default function TabsLayout() {
           tabBarIcon: ({ color }) => <Text style={{ color }}>🏠</Text>,
         }}
       />
-
-      {/* Only show Tenant tab if the user is TENANT */}
       <Tabs.Screen
         name="tenant"
         options={{
@@ -49,17 +58,6 @@ export default function TabsLayout() {
           tabBarIcon: ({ color }) => <Text style={{ color }}>📱</Text>,
         }}
       />
-
-      {/* Only show Super tab if the user is SUPER_ADMIN */}
-      <Tabs.Screen
-        name="super-admin"
-        options={{
-          title: 'Super',
-          href: role === 'SUPER_ADMIN' ? '/super-admin' : null,
-          tabBarIcon: ({ color }) => <Text style={{ color }}>👑</Text>,
-        }}
-      />
-
     </Tabs>
   );
 }

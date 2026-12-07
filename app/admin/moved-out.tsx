@@ -7,18 +7,18 @@ export default function ArchivedTenantsScreen() {
   const [tenants, setTenants] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  async function fetchArchivedTenants() {
+    async function fetchArchivedTenants() {
     const { data } = await supabase
       .from('users')
       .select('*')
       .eq('role', 'TENANT')
-      .eq('is_active', false) // <-- Only fetch inactive tenants
+      .eq('is_active', false) // <-- Only show inactive tenants
       .order('full_name', { ascending: true });
 
     if (data) setTenants(data);
     setLoading(false);
   }
-
+  
   useFocusEffect(useCallback(() => { fetchArchivedTenants(); }, []));
 
   return (

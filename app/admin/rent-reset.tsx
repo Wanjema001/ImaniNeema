@@ -9,13 +9,9 @@ export default function RentResetScreen() {
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
 
-  // Fetch apartments
   useEffect(() => {
     async function fetchApartments() {
-      const { data, error } = await supabase
-        .from('apartments')
-        .select('*');
-        
+      const { data, error } = await supabase.from('apartments').select('*');
       if (data) setApartments(data);
       if (error) console.log("Error fetching apartments:", error.message);
       setLoading(false);
@@ -32,7 +28,7 @@ export default function RentResetScreen() {
     setProcessing(true);
 
     try {
-      // 1. Fetch all units in this apartment
+      // 1. Fetch all occupied units in this apartment
       const { data: units, error: unitError } = await supabase
         .from('units')
         .select('id, monthly_rent, tenant_id')
@@ -48,24 +44,31 @@ export default function RentResetScreen() {
 
       let updatedCount = 0;
 
-      // 2. Loop through each unit and update the ledger
       for (const unit of units) {
-        // Fetch the tenant's current balance
-        const { data: ledger, error: ledgerError } = await supabase
+        // 2. Fetch current ledger balances
+        const { data: ledgerData, error: ledgerError } = await supabase
           .from('tenant_ledgers')
-          .select('id, current_balance')
+          .select('id, rent_balance, water_balance')
           .eq('unit_id', unit.id)
-          .single();
+          .limit(1);
 
-        if (ledger && !ledgerError) {
-          // THE CORE LOGIC: New Balance = Old Balance + Monthly Rent
-          const newBalance = ledger.current_balance + unit.monthly_rent;
+        if (ledgerError) throw ledgerError;
 
-          // Update the ledger
+        const ledger = ledgerData && ledgerData.length > 0 ? ledgerData[0] : null;
+
+        if (ledger) {
+          // 3. Add strictly to rent_balance, leaving water_balance untouched
+          const currentRent = Number(ledger.rent_balance);
+          const currentWater = Number(ledger.water_balance);
+          
+          const newRentBalance = currentRent + Number(unit.monthly_rent);
+          const newTotalBalance = newRentBalance + currentWater;
+
           await supabase
             .from('tenant_ledgers')
             .update({ 
-              current_balance: newBalance,
+              rent_balance: newRentBalance,
+              current_balance: newTotalBalance,
               last_rent_reset_date: new Date().toISOString()
             })
             .eq('id', ledger.id);
@@ -76,7 +79,7 @@ export default function RentResetScreen() {
 
       Alert.alert(
         'Rent Reset Complete', 
-        `Successfully added rent to ${updatedCount} tenant ledgers in ${selectedApartment.building_name}.`
+        `Successfully added rent to ${updatedCount} tenant ledgers in ${selectedApartment.building_name}.\nWater balances were not affected.`
       );
       router.back();
 
@@ -92,7 +95,7 @@ export default function RentResetScreen() {
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.title}>📅 Monthly Rent Reset</Text>
       <Text style={styles.subtitle}>
-        This will add the monthly rent to every tenant's ledger in the selected building.
+        This will add the monthly rent to every tenant's rent balance in the selected building.
       </Text>
 
       <Text style={styles.label}>Select Apartment Building</Text>
@@ -117,14 +120,10 @@ export default function RentResetScreen() {
       {selectedApartment && (
         <View style={styles.actionCard}>
           <Text style={styles.warningText}>
-            ⚠️ Warning: You are about to apply rent charges to {selectedApartment.building_name}. This action cannot be undone.
+            ⚠️ Warning: You are about to apply rent charges to {selectedApartment.building_name}. Water balances will not be affected.
           </Text>
 
-          <TouchableOpacity 
-            style={styles.button} 
-            onPress={processRentReset} 
-            disabled={processing}
-          >
+          <TouchableOpacity style={styles.button} onPress={processRentReset} disabled={processing}>
             {processing ? (
               <ActivityIndicator color="#fff" />
             ) : (

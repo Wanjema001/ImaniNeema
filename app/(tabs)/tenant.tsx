@@ -1,136 +1,69 @@
-import { useEffect, useState } from 'react';
+import { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '../../supabase';
 
 export default function TenantScreen() {
   const [loading, setLoading] = useState(true);
   const [tenantData, setTenantData] = useState<any>(null);
 
- /* useEffect(() => {
-    async function fetchTenantData() {
-      // 1. Get logged-in user
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+  // useFocusEffect ensures this runs every time the tenant clicks the tab
+  useFocusEffect(
+    useCallback(() => {
+      async function fetchTenantData() {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return;
 
-      // 2. Fetch user profile, their ledger, and the unit details
-      const { data, error } = await supabase
-        .from('users')
-        .select(`
-          full_name,
-          tenant_ledgers (
-            current_balance,
-            units (
-              unit_number,
-              unit_type,
-              monthly_rent,
-              apartments ( building_name )
+        const { data } = await supabase
+          .from('users')
+          .select(`
+            full_name,
+            tenant_ledgers (
+              current_balance,
+              rent_balance,
+              water_balance,
+              units (
+                unit_number, unit_type, monthly_rent,
+                apartments ( building_name )
+              )
             )
-          )
-        `)
-        .eq('id', user.id)
-        .single();
+          `)
+          .eq('id', user.id)
+          .single();
 
-      if (data) {
-        // Handle the case where the ledger array might be empty
-        const ledger = data.tenant_ledgers?.[0] || data.tenant_ledgers; 
-        setTenantData({ ...data, ledger });
-      } else {
-        console.log("Error fetching data:", error);
-      }
-      setLoading(false);
-    }
-
-    fetchTenantData();
-  }, []);*/
-
-  const [announcements, setAnnouncements] = useState<any[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-
-  useEffect(() => {
-    async function fetchTenantData() {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      // 1. Fetch profile & ledger
-      const { data, error } = await supabase
-        .from('users')
-        .select(`
-          full_name,
-          last_read_announcements_at,
-          tenant_ledgers (
-            current_balance,
-            units (
-              unit_number, unit_type, monthly_rent, apartment_id,
-              apartments ( building_name )
-            )
-          )
-        `)
-        .eq('id', user.id)
-        .single();
-
-      if (data) {
-        const ledger = data.tenant_ledgers?.[0] || data.tenant_ledgers; 
-        setTenantData({ ...data, ledger });
-
-        // 2. Fetch Announcements (Targeted to them OR to everyone)
-        const { data: targeted } = await supabase
-          .from('announcement_targets')
-          .select('announcement_id')
-          .eq('tenant_id', user.id);
-          
-        const targetedIds = targeted?.map(t => t.announcement_id) || [];
-        
-        let query = supabase.from('announcements').select('*').order('created_at', { ascending: false });
-        
-        if (targetedIds.length > 0) {
-          query = query.or(`target_type.eq.ALL,id.in.(${targetedIds.join(',')})`);
-        } else {
-          query = query.eq('target_type', 'ALL');
+        if (data) {
+          const ledger = data.tenant_ledgers?.[0] || data.tenant_ledgers; 
+          setTenantData({ ...data, ledger });
         }
-
-        const { data: annData } = await query;
-        
-        if (annData) {
-          setAnnouncements(annData);
-          
-          // 3. Calculate unread count
-          const lastRead = data.last_read_announcements_at ? new Date(data.last_read_announcements_at) : new Date(0);
-          const unread = annData.filter(a => new Date(a.created_at) > lastRead).length;
-          setUnreadCount(unread);
-
-          // 4. Mark as read (update their timestamp to now)
-          await supabase.from('users').update({ last_read_announcements_at: new Date().toISOString() }).eq('id', user.id);
-        }
+        setLoading(false);
       }
-      setLoading(false);
-    }
-    fetchTenantData();
-  }, []);
+      fetchTenantData();
+    }, [])
+  );
 
   async function handleLogout() {
     await supabase.auth.signOut();
     router.replace('/auth/login');
   }
 
-  if (loading) {
-    return <View style={styles.center}><ActivityIndicator size="large" color="#047857" /></View>;
-  }
+  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color="#047857" /></View>;
 
   if (!tenantData || !tenantData.ledger) {
     return (
       <View style={styles.center}>
-        <Text>No ledger data found for this tenant.</Text>
-        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-          <Text style={styles.logoutText}>Log Out</Text>
-        </TouchableOpacity>
+        <Text>No ledger data found.</Text>
+        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}><Text style={styles.logoutText}>Log Out</Text></TouchableOpacity>
       </View>
     );
   }
 
-  const unit = tenantData.ledger.units;
+  const ledger = tenantData.ledger;
+  const unit = ledger.units;
   const buildingName = unit?.apartments?.building_name || 'Unknown Building';
-  const balance = tenantData.ledger.current_balance;
+  
+  const totalBalance = Number(ledger.current_balance);
+  const rentBalance = Number(ledger.rent_balance);
+  const waterBalance = Number(ledger.water_balance);
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -141,16 +74,26 @@ export default function TenantScreen() {
 
       {/* Financial Card */}
       <View style={styles.balanceCard}>
-        <Text style={styles.balanceLabel}>Current Balance</Text>
-        <Text style={[styles.balanceAmount, balance > 0 ? styles.textRed : styles.textGreen]}>
-          KSh {balance.toLocaleString()}
+        <Text style={styles.balanceLabel}>Total Outstanding Balance</Text>
+        <Text style={[styles.balanceAmount, totalBalance > 0 ? styles.textRed : styles.textGreen]}>
+          KSh {totalBalance.toLocaleString()}
         </Text>
+        
+        <View style={styles.breakdownRow}>
+          <View style={styles.breakdownItem}>
+            <Text style={styles.breakdownLabel}>Rent Arrears</Text>
+            <Text style={styles.breakdownValue}>KSh {rentBalance.toLocaleString()}</Text>
+          </View>
+          <View style={styles.breakdownDivider} />
+          <View style={styles.breakdownItem}>
+            <Text style={styles.breakdownLabel}>Water Arrears</Text>
+            <Text style={styles.breakdownValue}>KSh {waterBalance.toLocaleString()}</Text>
+          </View>
+        </View>
+
         <Text style={styles.balanceStatus}>
-          {balance > 0 ? '⚠️ Arrears: Please clear your balance.' : balance < 0 ? '✅ Credit: You have overpaid!' : '✅ You are up to date.'}
+          {totalBalance > 0 ? '⚠️ Please clear your balance.' : '✅ You are up to date.'}
         </Text>
-        <TouchableOpacity style={styles.payButton}>
-          <Text style={styles.payButtonText}>Pay via M-Pesa</Text>
-        </TouchableOpacity>
       </View>
 
       {/* Unit Details Card */}
@@ -162,26 +105,19 @@ export default function TenantScreen() {
         <Text style={styles.detailRow}>Monthly Rent: <Text style={styles.detailValue}>KSh {unit?.monthly_rent.toLocaleString()}</Text></Text>
       </View>
 
-            {/* Action Buttons */}
-      <TouchableOpacity 
-        style={styles.actionButton} 
-        onPress={() => router.push('/tenant/submit-request')}
-      >
+      <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#8b5cf6' }]} onPress={() => router.push('/tenant/submit-payment')}>
+        <Text style={styles.actionButtonText}>💵 Submit Payment Proof</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#0ea5e9' }]} onPress={() => router.push('/tenant/submit-request')}>
         <Text style={styles.actionButtonText}>🔧 Submit Maintenance Request</Text>
       </TouchableOpacity>
 
-            {/* Move Out Notice Button */}
-      <TouchableOpacity 
-        style={[styles.actionButton, { backgroundColor: '#f97316' }]} 
-        onPress={() => router.push('/tenant/move-out')}
-      >
+      <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#f97316' }]} onPress={() => router.push('/tenant/move-out')}>
         <Text style={styles.actionButtonText}>🚪 Submit Move-Out Notice</Text>
       </TouchableOpacity>
 
-            <TouchableOpacity 
-        style={[styles.actionButton, { backgroundColor: '#f59e0b' }]} 
-        onPress={() => router.push('/profile/change-password')}
-      >
+      <TouchableOpacity style={[styles.actionButton, { backgroundColor: '#f59e0b' }]} onPress={() => router.push('/profile/change-password')}>
         <Text style={styles.actionButtonText}>🔒 Change Password</Text>
       </TouchableOpacity>
 
@@ -200,22 +136,26 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 16, color: '#047857' },
   
   balanceCard: { backgroundColor: '#fff', padding: 24, borderRadius: 16, elevation: 3, marginBottom: 20, alignItems: 'center' },
-  balanceLabel: { fontSize: 16, color: '#64748b', marginBottom: 8 },
-  balanceAmount: { fontSize: 36, fontWeight: 'bold', marginBottom: 8 },
+  balanceLabel: { fontSize: 14, color: '#64748b', marginBottom: 8, textTransform: 'uppercase', fontWeight: '600' },
+  balanceAmount: { fontSize: 36, fontWeight: 'bold', marginBottom: 16 },
   textRed: { color: '#ef4444' },
   textGreen: { color: '#10b981' },
   balanceStatus: { fontSize: 14, color: '#475569', marginBottom: 20, textAlign: 'center' },
-  payButton: { backgroundColor: '#10b981', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 8, width: '100%', alignItems: 'center' },
-  payButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
 
-  detailsCard: { backgroundColor: '#fff', padding: 20, borderRadius: 16, elevation: 2, marginBottom: 30 },
+  breakdownRow: { flexDirection: 'row', justifyContent: 'space-between', width: '100%', backgroundColor: '#f8fafc', padding: 16, borderRadius: 12, marginBottom: 16 },
+  breakdownItem: { flex: 1, alignItems: 'center' },
+  breakdownLabel: { fontSize: 11, color: '#64748b', textTransform: 'uppercase', marginBottom: 4, fontWeight: 'bold' },
+  breakdownValue: { fontSize: 18, fontWeight: 'bold', color: '#0f172a' },
+  breakdownDivider: { width: 1, backgroundColor: '#cbd5e1', height: '100%' },
+
+  detailsCard: { backgroundColor: '#fff', padding: 20, borderRadius: 16, elevation: 2, marginBottom: 20 },
   cardTitle: { fontSize: 18, fontWeight: 'bold', color: '#0f172a', marginBottom: 16, borderBottomWidth: 1, borderBottomColor: '#f1f5f9', paddingBottom: 8 },
   detailRow: { fontSize: 15, color: '#64748b', marginBottom: 8 },
   detailValue: { color: '#0f172a', fontWeight: '600' },
 
-  logoutButton: { backgroundColor: '#ef4444', padding: 16, borderRadius: 12, alignItems: 'center', marginBottom: 40 },
-  logoutText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
-
-    actionButton: { backgroundColor: '#0ea5e9', padding: 16, borderRadius: 12, alignItems: 'center', marginBottom: 16 },
+  actionButton: { padding: 16, borderRadius: 12, alignItems: 'center', marginBottom: 12 },
   actionButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
+
+  logoutButton: { backgroundColor: '#ef4444', padding: 16, borderRadius: 12, alignItems: 'center', marginTop: 10, marginBottom: 40 },
+  logoutText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
 });

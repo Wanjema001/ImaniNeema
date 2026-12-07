@@ -34,29 +34,47 @@ export default function AdminMoveOutsScreen() {
     setLoading(false);
   }
 
-  async function processMoveOut(notice: any) {
+     async function processMoveOut(notice: any) {
     Alert.alert(
       'Confirm Move-Out Notice',
-      'This will mark the unit as NOTICE_GIVEN. It will remain occupied until the move-out date.',
+      'This will approve the notice and move the tenant to the archive. The unit will remain NOTICE_GIVEN until the execution date.',
       [
         { text: 'Cancel', style: 'cancel' },
         { 
-          text: 'Acknowledge Notice', 
+          text: 'Acknowledge & Archive', 
           onPress: async () => {
-            // 1. Update notice status to APPROVED
-            await supabase.from('move_out_notices').update({ status: 'APPROVED' }).eq('id', notice.id);
-            
-            // 2. Mark unit as NOTICE_GIVEN (do not remove tenant yet)
-            await supabase.from('units').update({ occupancy_status: 'NOTICE_GIVEN' }).eq('id', notice.unit_id);
-            
-            Alert.alert('Success', 'Notice acknowledged. The unit is now marked as NOTICE_GIVEN.');
-            fetchNotices(); // Refresh list
+            try {
+              // 1. Update notice status to APPROVED
+              await supabase.from('move_out_notices').update({ status: 'APPROVED' }).eq('id', notice.id);
+              
+              // 2. Mark unit as NOTICE_GIVEN
+              await supabase.from('units').update({ occupancy_status: 'NOTICE_GIVEN' }).eq('id', notice.unit_id);
+
+              // 3. Archive the Tenant (Set is_active to false)
+              // We fetch the unit to get the tenant_id first
+              const { data: unitData } = await supabase
+                .from('units')
+                .select('tenant_id')
+                .eq('id', notice.unit_id)
+                .single();
+
+              if (unitData && unitData.tenant_id) {
+                await supabase
+                  .from('users')
+                  .update({ is_active: false })
+                  .eq('id', unitData.tenant_id);
+              }
+              
+              Alert.alert('Success', 'Notice approved and tenant archived.');
+              fetchNotices(); // Refresh list
+            } catch (error: any) {
+              Alert.alert('Error', error.message);
+            }
           }
         }
       ]
     );
-  }
-  
+  } 
   useFocusEffect(
     useCallback(() => {
       fetchNotices();

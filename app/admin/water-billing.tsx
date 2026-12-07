@@ -11,7 +11,6 @@ export default function WaterBillingScreen() {
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
 
-  // Fetch units that have a tenant
   useEffect(() => {
     async function fetchOccupiedUnits() {
       const { data, error } = await supabase
@@ -26,7 +25,6 @@ export default function WaterBillingScreen() {
     fetchOccupiedUnits();
   }, []);
 
-  // Auto-fill Previous Reading when a unit is selected (if there is past data)
   useEffect(() => {
     async function fetchLastReading() {
       if (!selectedUnit) return;
@@ -65,40 +63,52 @@ export default function WaterBillingScreen() {
         return;
       }
 
-      // 1. Calculate Consumption and Total Charge
       const consumption = current - previous;
       const rate = selectedUnit.apartments.water_rate_per_unit;
       const totalCharge = consumption * rate;
 
-      // 2. Save the Water Reading to the database
+      // 1. Save the Water Reading to the database
       const { error: readingError } = await supabase.from('water_readings').insert({
         unit_id: selectedUnit.id,
         previous_reading: previous,
         current_reading: current,
         total_charge: totalCharge,
-        // consumption is a generated column, so we don't insert it manually
       });
 
       if (readingError) throw readingError;
 
-      // 3. Update the Tenant's Ledger
-      const { data: ledgerData } = await supabase
+      // 2. Fetch the current ledger state (Using limit(1) to avoid crashes)
+      const { data: ledgerData, error: ledgerError } = await supabase
         .from('tenant_ledgers')
-        .select('id, current_balance')
+        .select('id, rent_balance, water_balance')
         .eq('unit_id', selectedUnit.id)
-        .single();
+        .limit(1);
 
-      if (ledgerData) {
-        const newBalance = ledgerData.current_balance + totalCharge;
+      if (ledgerError) throw ledgerError;
+
+      const ledger = ledgerData && ledgerData.length > 0 ? ledgerData[0] : null;
+
+      if (ledger) {
+        // 3. Add strictly to water_balance, and recalculate the total
+        const currentWaterBalance = Number(ledger.water_balance);
+        const currentRentBalance = Number(ledger.rent_balance);
+        
+        const newWaterBalance = currentWaterBalance + totalCharge;
+        const newTotalBalance = currentRentBalance + newWaterBalance;
+
         await supabase
           .from('tenant_ledgers')
-          .update({ current_balance: newBalance, updated_at: new Date().toISOString() })
-          .eq('id', ledgerData.id);
+          .update({ 
+            water_balance: newWaterBalance,
+            current_balance: newTotalBalance,
+            updated_at: new Date().toISOString() 
+          })
+          .eq('id', ledger.id);
       }
 
       Alert.alert(
         'Billing Processed', 
-        `Previous: ${previous}\nCurrent: ${current}\nUnits Used: ${consumption}\nRate: KSh ${rate}\nTotal Charge: KSh ${totalCharge}\n\nAdded to tenant balance.`
+        `Previous: ${previous}\nCurrent: ${current}\nUnits Used: ${consumption}\nRate: KSh ${rate}\nTotal Charge: KSh ${totalCharge}\n\nAdded strictly to water balance.`
       );
       router.back();
 
@@ -126,7 +136,7 @@ export default function WaterBillingScreen() {
               onPress={() => setSelectedUnit(unit)}
             >
               <Text style={[styles.unitText, selectedUnit?.id === unit.id && styles.unitTextActive]}>
-                {unit.apartments.building_name} - {unit.unit_number} ({unit.users.full_name})
+                {unit.apartments?.building_name || 'Unknown Building'} - {unit.unit_number} ({unit.users?.full_name || 'Unknown Tenant'})
               </Text>
             </TouchableOpacity>
           ))}

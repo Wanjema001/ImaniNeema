@@ -85,7 +85,7 @@ export default function RecordPaymentScreen() {
       {occupiedUnits.length === 0 ? (
         <Text style={styles.emptyText}>No occupied units found.</Text>
       ) : (
-        <View style={styles.unitContainer}>
+               <View style={styles.unitContainer}>
           {occupiedUnits.map((unit) => (
             <TouchableOpacity
               key={unit.id}
@@ -93,11 +93,11 @@ export default function RecordPaymentScreen() {
               onPress={() => setSelectedUnit(unit)}
             >
               <Text style={[styles.unitText, selectedUnit?.id === unit.id && styles.unitTextActive]}>
-                {unit.apartments.building_name} - {unit.unit_number} ({unit.users.full_name})
+                {unit.apartments?.building_name || 'Unknown Building'} - {unit.unit_number} ({unit.users?.full_name || 'Unknown Tenant'})
               </Text>
             </TouchableOpacity>
           ))}
-        </View>
+        </View> 
       )}
 
       {selectedUnit && (
