@@ -1,16 +1,19 @@
 import { useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, FlatList, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, Linking } from 'react-native';
 import { useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { supabase } from '../../supabase';
 
 export default function LandlordApartmentDetailsScreen() {
   const { id, name } = useLocalSearchParams();
   const [units, setUnits] = useState<any[]>([]);
+  const [filteredUnits, setFilteredUnits] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeFilter, setActiveFilter] = useState('ALL');
+
+  const unitTypes = ['ALL', 'Bedsitter', '1 Bedroom', '2 Bedroom', '3 Bedroom'];
 
   async function fetchUnitsAndTenants() {
-    // Fetch units, tenant details, AND their ledger balance
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from('units')
       .select(`
         id, unit_number, unit_type, monthly_rent, occupancy_status,
@@ -20,104 +23,121 @@ export default function LandlordApartmentDetailsScreen() {
       .eq('apartment_id', id)
       .order('unit_number', { ascending: true });
 
-    if (data) setUnits(data);
+    if (data) {
+      setUnits(data);
+      applyFilter(data, activeFilter);
+    }
     setLoading(false);
   }
 
-  useFocusEffect(
-    useCallback(() => {
-      fetchUnitsAndTenants();
-    }, [id])
-  );
+  function applyFilter(data: any[], filter: string) {
+    setActiveFilter(filter);
+    if (filter === 'ALL') setFilteredUnits(data);
+    else setFilteredUnits(data.filter(u => u.unit_type === filter));
+  }
+
+  const makeCall = (phone: string) => {
+    // This opens the native phone dialer
+    Linking.openURL(`tel:${phone}`);
+  };
+
+  useFocusEffect(useCallback(() => { fetchUnitsAndTenants(); }, [id]));
+
+  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color="#1e40af" /></View>;
 
   return (
     <View style={styles.container}>
       <Text style={styles.title}>{name}</Text>
-      <Text style={styles.subtitle}>Tenant & Financial Overview</Text>
-
-      {loading ? (
-        <ActivityIndicator size="large" color="#1e40af" style={{ marginTop: 50 }} />
-      ) : units.length === 0 ? (
-        <Text style={styles.emptyText}>No units added to this building yet.</Text>
-      ) : (
+      
+      {/* Unit Filter Horizontal Scroll */}
+      <View style={{ marginBottom: 20 }}>
         <FlatList
-          data={units}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => {
-            // Extract balance safely
-            const ledger = item.tenant_ledgers?.[0] || item.tenant_ledgers;
-            const balance = ledger ? ledger.current_balance : 0;
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          data={unitTypes}
+          keyExtractor={(item) => item}
+          renderItem={({ item }) => (
+            <TouchableOpacity 
+              style={[styles.filterBtn, activeFilter === item && styles.filterBtnActive]}
+              onPress={() => applyFilter(units, item)}
+            >
+              <Text style={[styles.filterText, activeFilter === item && styles.filterTextActive]}>{item}</Text>
+            </TouchableOpacity>
+          )}
+        />
+      </View>
 
-            return (
-              <View style={styles.card}>
-                <View style={styles.cardHeader}>
-                  <Text style={styles.cardTitle}>Unit {item.unit_number} ({item.unit_type})</Text>
-                  <View style={[styles.statusBadge, item.occupancy_status === 'OCCUPIED' ? styles.badgeOccupied : styles.badgeVacant]}>
-                    <Text style={[styles.badgeText, item.occupancy_status === 'OCCUPIED' ? styles.textRed : styles.textGreen]}>
-                      {item.occupancy_status}
+      <FlatList
+        data={filteredUnits}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => {
+          const ledger = item.tenant_ledgers?.[0] || item.tenant_ledgers;
+          const balance = ledger ? Number(ledger.current_balance) : 0;
+
+          return (
+            <View style={styles.card}>
+              <View style={styles.cardHeader}>
+                <Text style={styles.cardTitle}>Unit {item.unit_number} ({item.unit_type})</Text>
+                <View style={[styles.badge, item.occupancy_status === 'VACANT' ? styles.badgeVacant : styles.badgeOccupied]}>
+                  <Text style={styles.badgeText}>{item.occupancy_status}</Text>
+                </View>
+              </View>
+              
+              <Text style={styles.rentText}>Rent: KSh {item.monthly_rent}</Text>
+
+              {item.occupancy_status === 'OCCUPIED' && item.users ? (
+                <View style={styles.tenantBox}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.tenantName}>{item.users.full_name}</Text>
+                    
+                    {/* Clickable Phone Number */}
+                    <TouchableOpacity onPress={() => makeCall(item.users.phone_number)}>
+                      <Text style={styles.phoneText}>📞 {item.users.phone_number} (Tap to Call)</Text>
+                    </TouchableOpacity>
+                  </View>
+                  
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={[styles.balanceText, balance > 0 ? styles.textRed : styles.textGreen]}>
+                      KSh {balance.toLocaleString()}
                     </Text>
                   </View>
                 </View>
-                
-                <Text style={styles.rentText}>Monthly Rent: KSh {item.monthly_rent}</Text>
-
-                {item.occupancy_status === 'OCCUPIED' && item.users ? (
-                  <View style={styles.tenantBox}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.tenantLabel}>Tenant Details:</Text>
-                      <Text style={styles.tenantName}>{item.users.full_name}</Text>
-                      <Text style={styles.tenantPhone}>📞 {item.users.phone_number}</Text>
-                    </View>
-                    
-                    {/* FINANCIAL REPORT */}
-                    <View style={styles.financialBox}>
-                      <Text style={styles.financialLabel}>Current Balance</Text>
-                      <Text style={[styles.financialAmount, balance > 0 ? styles.textRed : styles.textGreen]}>
-                        KSh {balance.toLocaleString()}
-                      </Text>
-                      <Text style={styles.financialStatus}>
-                        {balance > 0 ? 'In Arrears' : balance < 0 ? 'Credit' : 'Up to date'}
-                      </Text>
-                    </View>
-                  </View>
-                ) : (
-                  <Text style={styles.vacantText}>This unit is currently vacant.</Text>
-                )}
-              </View>
-            );
-          }}
-        />
-      )}
+              ) : (
+                <Text style={styles.vacantText}>This unit is currently vacant.</Text>
+              )}
+            </View>
+          );
+        }}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   container: { flex: 1, backgroundColor: '#f8fafc', padding: 16, paddingTop: 60 },
-  title: { fontSize: 26, fontWeight: 'bold', color: '#0f172a' },
-  subtitle: { fontSize: 14, color: '#64748b', marginBottom: 20 },
-  emptyText: { textAlign: 'center', color: '#64748b', marginTop: 50, fontSize: 16 },
-  card: { backgroundColor: '#fff', padding: 16, borderRadius: 12, marginBottom: 12, elevation: 2 },
+  title: { fontSize: 26, fontWeight: 'bold', color: '#0f172a', marginBottom: 16 },
+  
+  filterBtn: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20, backgroundColor: '#fff', borderWidth: 1, borderColor: '#cbd5e1', marginRight: 10 },
+  filterBtnActive: { backgroundColor: '#1e40af', borderColor: '#1e40af' },
+  filterText: { color: '#475569', fontWeight: '600', fontSize: 13 },
+  filterTextActive: { color: '#fff' },
+
+  card: { backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 12, elevation: 2 },
   cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   cardTitle: { fontSize: 16, fontWeight: 'bold', color: '#0f172a', flex: 1, marginRight: 10 },
   rentText: { fontSize: 14, color: '#475569', marginBottom: 12, fontWeight: '500' },
   
-  statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
+  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
   badgeOccupied: { backgroundColor: '#fee2e2' },
   badgeVacant: { backgroundColor: '#dcfce7' },
-  badgeText: { fontSize: 12, fontWeight: 'bold' },
-  textRed: { color: '#b91c1c' },
-  textGreen: { color: '#166534' },
+  badgeText: { fontSize: 10, fontWeight: 'bold', color: '#0f172a' },
 
   tenantBox: { flexDirection: 'row', backgroundColor: '#f8fafc', padding: 12, borderRadius: 8, borderLeftWidth: 4, borderLeftColor: '#1e40af', alignItems: 'center' },
-  tenantLabel: { fontSize: 12, color: '#64748b', marginBottom: 4, textTransform: 'uppercase' },
   tenantName: { fontSize: 16, fontWeight: 'bold', color: '#0f172a' },
-  tenantPhone: { fontSize: 14, color: '#475569', marginTop: 2 },
-  
-  financialBox: { alignItems: 'flex-end', borderLeftWidth: 1, borderLeftColor: '#cbd5e1', paddingLeft: 12, marginLeft: 12 },
-  financialLabel: { fontSize: 10, color: '#64748b', textTransform: 'uppercase', marginBottom: 2 },
-  financialAmount: { fontSize: 16, fontWeight: 'bold' },
-  financialStatus: { fontSize: 10, color: '#64748b', marginTop: 2 },
-
+  phoneText: { fontSize: 14, color: '#3b82f6', marginTop: 4, textDecorationLine: 'underline' },
+  balanceText: { fontSize: 16, fontWeight: 'bold' },
+  textRed: { color: '#ef4444' },
+  textGreen: { color: '#10b981' },
   vacantText: { fontSize: 14, color: '#94a3b8', fontStyle: 'italic' },
 });

@@ -1,130 +1,96 @@
 import { useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, RefreshControl, Dimensions } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { PieChart, BarChart } from 'react-native-chart-kit';
 import { supabase } from '../../supabase';
+
+const screenWidth = Dimensions.get('window').width;
 
 export default function LandlordScreen() {
   const [apartments, setApartments] = useState<any[]>([]);
   const [landlordName, setLandlordName] = useState('');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // Financial States
+  // Financials
   const [totalArrears, setTotalArrears] = useState(0);
   const [totalCredits, setTotalCredits] = useState(0);
   const [totalUnits, setTotalUnits] = useState(0);
   const [occupiedUnits, setOccupiedUnits] = useState(0);
-  
-  // Notification State
   const [unreadMoveOuts, setUnreadMoveOuts] = useState(0);
 
   async function fetchLandlordData() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
-    // 1. Fetch the landlord's name
-    const { data: profile } = await supabase
-      .from('users')
-      .select('full_name')
-      .eq('id', user.id)
-      .single();
-
+    const { data: profile } = await supabase.from('users').select('full_name').eq('id', user.id).single();
     if (profile) setLandlordName(profile.full_name);
 
-    // 2. Fetch apartments owned by this landlord
-    const { data: apts, error } = await supabase
-      .from('apartments')
-      .select('*')
-      .eq('landlord_id', user.id);
-
+    const { data: apts } = await supabase.from('apartments').select('*').eq('landlord_id', user.id);
     if (apts) {
       setApartments(apts);
       await calculateFinancials(apts);
     }
+    
+    // Unread Move-Outs
+    const aptIds = apts?.map(a => a.id) || [];
+    if (aptIds.length > 0) {
+      const { count } = await supabase.from('move_out_notices').select('*, units!inner(apartment_id)', { count: 'exact', head: true }).in('units.apartment_id', aptIds).eq('is_read_by_landlord', false);
+      if (count !== null) setUnreadMoveOuts(count);
+    }
+    
     setLoading(false);
+    setRefreshing(false);
   }
 
   async function calculateFinancials(apts: any[]) {
     if (apts.length === 0) return;
-
     const apartmentIds = apts.map(apt => apt.id);
-
-    // Fetch ALL units in these apartments to calculate occupancy
-    const { data: units } = await supabase
-      .from('units')
-      .select('id, occupancy_status')
-      .in('apartment_id', apartmentIds);
+    const { data: units } = await supabase.from('units').select('id, occupancy_status').in('apartment_id', apartmentIds);
 
     if (units) {
       setTotalUnits(units.length);
       setOccupiedUnits(units.filter(u => u.occupancy_status === 'OCCUPIED' || u.occupancy_status === 'NOTICE_GIVEN').length);
     }
 
-    // Fetch ALL ledgers for these units to calculate arrears/credits
     const unitIds = units?.map(u => u.id) || [];
     if (unitIds.length > 0) {
-      const { data: ledgers } = await supabase
-        .from('tenant_ledgers')
-        .select('current_balance')
-        .in('unit_id', unitIds);
-
+      const { data: ledgers } = await supabase.from('tenant_ledgers').select('current_balance').in('unit_id', unitIds);
       if (ledgers) {
-        let arrears = 0;
-        let credits = 0;
-
+        let arrears = 0, credits = 0;
         ledgers.forEach(ledger => {
           const balance = Number(ledger.current_balance);
           if (balance > 0) arrears += balance;
-          if (balance < 0) credits += Math.abs(balance); // Store as positive number
+          if (balance < 0) credits += Math.abs(balance);
         });
-
         setTotalArrears(arrears);
         setTotalCredits(credits);
       }
     }
   }
 
-  async function fetchUnreadMoveOuts() {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
+  useFocusEffect(useCallback(() => { fetchLandlordData(); }, []));
 
-    // Fetch apartments owned by this landlord
-    const { data: apts } = await supabase.from('apartments').select('id').eq('landlord_id', user.id);
-    const aptIds = apts?.map(a => a.id) || [];
-
-    if (aptIds.length > 0) {
-      // Get unread notices for those apartments
-      const { count } = await supabase
-        .from('move_out_notices')
-        .select('*, units!inner(apartment_id)', { count: 'exact', head: true })
-        .in('units.apartment_id', aptIds)
-        .eq('is_read_by_landlord', false);
-
-      if (count !== null) setUnreadMoveOuts(count);
-    }
-  }
-
-  useFocusEffect(
-    useCallback(() => {
-      fetchLandlordData();
-      fetchUnreadMoveOuts(); 
-    }, [])
-  );
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    fetchLandlordData();
+  }, []);
 
   async function handleLogout() {
     await supabase.auth.signOut();
     router.replace('/auth/login');
   }
 
-  if (loading) {
-    return <View style={styles.center}><ActivityIndicator size="large" color="#1e40af" /></View>;
-  }
+  if (loading) return <View style={styles.center}><ActivityIndicator size="large" color="#1e40af" /></View>;
 
-  const occupancyRate = totalUnits > 0 ? Math.round((occupiedUnits / totalUnits) * 100) : 0;
+  const vacantUnits = totalUnits - occupiedUnits;
 
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-      
-      {/* Header */}
+    <ScrollView 
+      style={styles.container} 
+      showsVerticalScrollIndicator={false}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#1e40af']} />}
+    >
       <View style={styles.header}>
         <View>
           <Text style={styles.greeting}>Welcome back,</Text>
@@ -135,82 +101,80 @@ export default function LandlordScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Financial Summary Cards */}
-      <Text style={styles.sectionTitle}>Portfolio Overview</Text>
-      
-      <View style={styles.summaryGrid}>
-        <View style={[styles.summaryCard, { backgroundColor: '#fef2f2' }]}>
-          <Text style={styles.summaryLabel}>Total Arrears</Text>
-          <Text style={[styles.summaryValue, { color: '#dc2626' }]}>
-            KSh {totalArrears.toLocaleString()}
-          </Text>
-        </View>
+      {/* CHARTS SECTION */}
+      {totalUnits > 0 && (
+        <View style={styles.chartContainer}>
+          <Text style={styles.sectionTitle}>Occupancy Overview</Text>
+          <View style={{ alignItems: 'center' }}>
+            <PieChart
+              data={[
+                { name: 'Occupied', population: occupiedUnits, color: '#1e40af', legendFontColor: '#475569', legendFontSize: 12 },
+                { name: 'Vacant', population: vacantUnits, color: '#cbd5e1', legendFontColor: '#475569', legendFontSize: 12 }
+              ]}
+              width={screenWidth - 40}
+              height={200}
+              chartConfig={{ color: (opacity = 1) => `rgba(0, 0, 0, ${opacity})` }}
+              accessor="population"
+              backgroundColor="transparent"
+              paddingLeft="15"
+              absolute
+            />
+          </View>
 
-        <View style={[styles.summaryCard, { backgroundColor: '#f0fdf4' }]}>
-          <Text style={styles.summaryLabel}>Total Credits</Text>
-          <Text style={[styles.summaryValue, { color: '#16a34a' }]}>
-            KSh {totalCredits.toLocaleString()}
-          </Text>
+          <Text style={[styles.sectionTitle, { marginTop: 20 }]}>Financials (KSh)</Text>
+          <BarChart
+            data={{
+              labels: ['Arrears', 'Credits'],
+              datasets: [{ data: [totalArrears, totalCredits] }]
+            }}
+            width={screenWidth - 40}
+            height={220}
+            yAxisLabel=""
+            yAxisSuffix="" // <-- FIXED: Added this missing required prop
+            chartConfig={{
+              backgroundColor: '#fff',
+              backgroundGradientFrom: '#fff',
+              backgroundGradientTo: '#fff',
+              decimalPlaces: 0,
+              color: (opacity = 1) => `rgba(30, 64, 175, ${opacity})`,
+              labelColor: (opacity = 1) => `rgba(71, 85, 105, ${opacity})`,
+              barPercentage: 0.6,
+            }}
+            style={{ marginVertical: 8, borderRadius: 16 }}
+            fromZero
+          />
         </View>
+      )}
+
+      <Text style={styles.sectionTitle}>Management Actions</Text>
+      <View style={styles.gridRow}>
+        {/* FIXED: Added 'as any' to bypass TypeScript strict route checks until Expo refreshes */}
+        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/landlord/move-outs' as any)}>
+          <Text style={styles.icon}>🚪</Text>
+          <Text style={styles.gridText}>Move-Outs</Text>
+          {unreadMoveOuts > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{unreadMoveOuts}</Text></View>}
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/landlord/maintenance' as any)}>
+          <Text style={styles.icon}>🛠️</Text>
+          <Text style={styles.gridText}>Maintenance</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/landlord/reports' as any)}>
+          <Text style={styles.icon}>📊</Text>
+          <Text style={styles.gridText}>Reports</Text>
+        </TouchableOpacity>
       </View>
 
-      <View style={[styles.summaryCard, { backgroundColor: '#eff6ff', marginBottom: 24 }]}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View>
-            <Text style={styles.summaryLabel}>Occupancy Rate</Text>
-            <Text style={[styles.summaryValue, { color: '#1d4ed8' }]}>{occupancyRate}%</Text>
-          </View>
-          <Text style={{ fontSize: 24, color: '#1d4ed8', fontWeight: 'bold' }}>
-            {occupiedUnits} / {totalUnits} Units
-          </Text>
-        </View>
-      </View>
-
-      {/* Move-Out Approvals Button */}
-      <TouchableOpacity 
-        style={styles.menuButton} 
-        onPress={() => router.push('/landlord/move-outs')}
-      >
-        <Text style={styles.menuButtonText}>🚪 Review Move-Out Approvals</Text>
-        {unreadMoveOuts > 0 && (
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>{unreadMoveOuts}</Text>
-          </View>
-        )}
-      </TouchableOpacity>
-
-            <TouchableOpacity 
-        style={styles.menuButton} 
-        onPress={() => router.push('/landlord/reports')}
-      >
-        <Text style={styles.menuButtonText}>📊 View My Reports</Text>
-      </TouchableOpacity>
-
-      {/* Properties List */}
       <Text style={styles.sectionTitle}>My Properties</Text>
-      
-      {apartments.length === 0 ? (
-        <Text style={styles.emptyText}>No properties assigned to you yet.</Text>
-      ) : (
+      {apartments.length === 0 ? <Text style={styles.emptyText}>No properties assigned.</Text> : (
         apartments.map((item) => (
-          <TouchableOpacity 
-            key={item.id}
-            style={styles.card}
-            onPress={() => router.push({ 
-              pathname: '/landlord/apartment-details', 
-              params: { id: item.id, name: item.building_name } 
-            })}
-          >
+          <TouchableOpacity key={item.id} style={styles.card} onPress={() => router.push({ pathname: '/landlord/apartment-details' as any, params: { id: item.id, name: item.building_name } })}>
             <Text style={styles.cardTitle}>{item.building_name}</Text>
             <Text style={styles.cardSubtitle}>📍 {item.location}</Text>
-            <View style={styles.cardRow}>
-              <Text style={styles.cardDetail}>Rent Due: Day {item.rent_due_day}</Text>
-              <Text style={styles.cardDetail}>Water: KSh {item.water_rate_per_unit}/unit</Text>
-            </View>
           </TouchableOpacity>
         ))
       )}
-      
       <View style={{ height: 40 }} />
     </ScrollView>
   );
@@ -219,47 +183,24 @@ export default function LandlordScreen() {
 const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   container: { flex: 1, backgroundColor: '#f8fafc', padding: 16, paddingTop: 60 },
-  
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 },
   greeting: { fontSize: 16, color: '#64748b' },
   title: { fontSize: 28, fontWeight: 'bold', color: '#0f172a' },
-  logoutButton: { padding: 8 },
-  logoutText: { color: '#ef4444', fontWeight: 'bold', fontSize: 14 },
-  
+  logoutButton: { backgroundColor: '#fee2e2', paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20 },
+  logoutText: { color: '#dc2626', fontWeight: 'bold', fontSize: 12 },
   sectionTitle: { fontSize: 18, fontWeight: 'bold', color: '#475569', marginBottom: 12 },
   
-  summaryGrid: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
-  summaryCard: { flex: 1, padding: 16, borderRadius: 16, elevation: 1 },
-  summaryLabel: { fontSize: 12, color: '#64748b', textTransform: 'uppercase', marginBottom: 8, fontWeight: '600' },
-  summaryValue: { fontSize: 22, fontWeight: 'bold' },
+  chartContainer: { backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 24, elevation: 2 },
+  
+  gridRow: { flexDirection: 'row', gap: 10, marginBottom: 24 },
+  actionCard: { flex: 1, backgroundColor: '#fff', padding: 16, borderRadius: 16, alignItems: 'center', elevation: 2, position: 'relative' },
+  icon: { fontSize: 28, marginBottom: 8 },
+  gridText: { fontSize: 13, fontWeight: '700', color: '#1e293b', textAlign: 'center' },
+  badge: { position: 'absolute', top: 8, right: 8, backgroundColor: '#ef4444', borderRadius: 10, minWidth: 20, height: 20, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4, borderWidth: 2, borderColor: '#fff' },
+  badgeText: { color: '#fff', fontSize: 10, fontWeight: '900' },
 
-  // Move-Out Approvals Button
-  menuButton: { 
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: '#fff', 
-    padding: 16, 
-    borderRadius: 12, 
-    marginBottom: 24, 
-    elevation: 2,
-    alignItems: 'center'
-  },
-  menuButtonText: { fontSize: 16, fontWeight: 'bold', color: '#0f172a' },
-  badge: {
-    backgroundColor: '#ef4444',
-    borderRadius: 12,
-    minWidth: 24,
-    height: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 6,
-  },
-  badgeText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
-
-  emptyText: { textAlign: 'center', color: '#64748b', marginTop: 20, fontSize: 16 },
-  card: { backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 12, elevation: 2 },
-  cardTitle: { fontSize: 18, fontWeight: 'bold', color: '#0f172a', marginBottom: 4 },
-  cardSubtitle: { fontSize: 14, color: '#64748b', marginBottom: 12 },
-  cardRow: { flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: '#f1f5f9', paddingTop: 12 },
-  cardDetail: { fontSize: 12, color: '#475569', fontWeight: '500' },
+  emptyText: { textAlign: 'center', color: '#64748b', marginTop: 20, fontSize: 15 },
+  card: { backgroundColor: '#fff', padding: 20, borderRadius: 16, marginBottom: 12, elevation: 2 },
+  cardTitle: { fontSize: 20, fontWeight: 'bold', color: '#0f172a', marginBottom: 4 },
+  cardSubtitle: { fontSize: 14, color: '#64748b' },
 });

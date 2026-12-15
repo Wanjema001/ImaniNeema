@@ -2,20 +2,20 @@ import { useEffect, useState, useCallback } from 'react';
 import { View, Text, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, Alert, Modal, TextInput, ScrollView } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '../../supabase';
-import { logAction } from '../../audit'; // <-- Imported Audit Logger
+import { logAction } from '../../audit';
 
 export default function UserDirectoryScreen() {
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   
-  // Modal states
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [newPassword, setNewPassword] = useState('');
+  const [confirmText, setConfirmText] = useState(''); // <-- Confirmation input state
   const [processing, setProcessing] = useState(false);
 
   async function fetchUsers() {
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from('users')
       .select('*')
       .order('role', { ascending: true })
@@ -27,11 +27,24 @@ export default function UserDirectoryScreen() {
 
   useFocusEffect(useCallback(() => { fetchUsers(); }, []));
 
+  const isConfirmValid = () => {
+    if (!selectedUser) return false;
+    const typed = confirmText.trim().toLowerCase();
+    const emailMatch = selectedUser.email?.trim().toLowerCase() === typed;
+    const nameMatch = selectedUser.full_name?.trim().toLowerCase() === typed;
+    return emailMatch || nameMatch;
+  };
+
   async function handleToggleStatus() {
     if (!selectedUser) return;
-    setProcessing(true);
     
     const newStatus = !selectedUser.is_active;
+    if (!newStatus && !isConfirmValid()) {
+      Alert.alert('Confirmation Required', 'Please type the exact full name or email address to deactivate this account.');
+      return;
+    }
+
+    setProcessing(true);
     const statusText = newStatus ? 'activated' : 'deactivated';
 
     try {
@@ -41,11 +54,11 @@ export default function UserDirectoryScreen() {
       if (error) throw new Error(error.message);
       if (data.error) throw new Error(data.error);
       
-      // Log the action
       await logAction('STATUS_CHANGE', `${statusText.toUpperCase()} account for ${selectedUser.full_name} (${selectedUser.email})`);
 
       Alert.alert('Success', `User ${statusText} successfully.`);
       setModalVisible(false);
+      setConfirmText('');
       fetchUsers();
     } catch (error: any) {
       Alert.alert('Error', error.message);
@@ -63,12 +76,12 @@ export default function UserDirectoryScreen() {
       if (error) throw new Error(error.message);
       if (data.error) throw new Error(data.error);
 
-      // Log the action
       await logAction('PASSWORD_RESET', `Reset password for ${selectedUser.full_name} (${selectedUser.email})`);
 
       Alert.alert('Success', 'Password reset successfully.');
       setNewPassword('');
       setModalVisible(false);
+      setConfirmText('');
     } catch (error: any) {
       Alert.alert('Error', error.message);
     }
@@ -102,7 +115,7 @@ export default function UserDirectoryScreen() {
         renderItem={({ item }) => (
           <TouchableOpacity 
             style={[styles.userCard, !item.is_active && styles.userCardInactive]}
-            onPress={() => { setSelectedUser(item); setModalVisible(true); }}
+            onPress={() => { setSelectedUser(item); setConfirmText(''); setModalVisible(true); }}
           >
             <View style={styles.userInfo}>
               <Text style={styles.userName}>{item.full_name}</Text>
@@ -147,10 +160,32 @@ export default function UserDirectoryScreen() {
               <View style={styles.divider} />
 
               <Text style={styles.inputLabel}>Account Status</Text>
+              
+              {/* CONFIRMATION INPUT FOR DEACTIVATION */}
+              {selectedUser?.is_active && (
+                <View style={{ marginBottom: 12 }}>
+                  <Text style={{ color: '#ef4444', fontSize: 12, marginBottom: 6, lineHeight: 18 }}>
+                    ⚠️ To deactivate this account, please type their exact Full Name or Email address below:
+                  </Text>
+                  <TextInput
+                    style={[styles.input, { borderColor: '#ef4444' }]}
+                    placeholder={`Type "${selectedUser?.email}" or "${selectedUser?.full_name}"`}
+                    placeholderTextColor="#94a3b8"
+                    value={confirmText}
+                    onChangeText={setConfirmText}
+                    autoCapitalize="none"
+                  />
+                </View>
+              )}
+
               <TouchableOpacity 
-                style={[styles.actionButton, { backgroundColor: selectedUser?.is_active ? '#ef4444' : '#10b981' }]} 
+                style={[
+                  styles.actionButton, 
+                  { backgroundColor: selectedUser?.is_active ? '#ef4444' : '#10b981' },
+                  selectedUser?.is_active && !isConfirmValid() && { opacity: 0.4 }
+                ]} 
                 onPress={handleToggleStatus}
-                disabled={processing}
+                disabled={processing || (selectedUser?.is_active && !isConfirmValid())}
               >
                 {processing ? <ActivityIndicator color="#fff" /> : (
                   <Text style={styles.actionButtonText}>
@@ -160,7 +195,7 @@ export default function UserDirectoryScreen() {
               </TouchableOpacity>
             </ScrollView>
 
-            <TouchableOpacity style={styles.closeButton} onPress={() => { setModalVisible(false); setNewPassword(''); }}>
+            <TouchableOpacity style={styles.closeButton} onPress={() => { setModalVisible(false); setNewPassword(''); setConfirmText(''); }}>
               <Text style={styles.closeButtonText}>Close</Text>
             </TouchableOpacity>
           </View>
@@ -175,7 +210,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0f172a', padding: 20, paddingTop: 60 },
   title: { fontSize: 24, fontWeight: 'bold', color: '#fff', marginBottom: 8 },
   subtitle: { fontSize: 14, color: '#94a3b8', marginBottom: 24 },
-  
   userCard: { backgroundColor: '#1e293b', padding: 16, borderRadius: 12, marginBottom: 12, flexDirection: 'row', justifyContent: 'space-between', borderWidth: 1, borderColor: '#334155' },
   userCardInactive: { opacity: 0.5 },
   userInfo: { flex: 1 },
@@ -186,9 +220,8 @@ const styles = StyleSheet.create({
   roleBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, marginBottom: 8 },
   roleText: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
   statusText: { fontSize: 10, fontWeight: 'bold' },
-
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'flex-end' },
-  modalContent: { backgroundColor: '#1e293b', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, maxHeight: '80%' },
+  modalContent: { backgroundColor: '#1e293b', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, maxHeight: '85%' },
   modalTitle: { fontSize: 22, fontWeight: 'bold', color: '#fff', marginBottom: 4 },
   modalSubtitle: { fontSize: 14, color: '#94a3b8', marginBottom: 20 },
   inputLabel: { fontSize: 12, color: '#cbd5e1', marginBottom: 8, textTransform: 'uppercase' },

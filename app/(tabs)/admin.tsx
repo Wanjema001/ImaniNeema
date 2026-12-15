@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView, useWindowDimensions, Platform } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '../../supabase';
 
@@ -9,7 +9,22 @@ export default function AdminScreen() {
   const [unreadTickets, setUnreadTickets] = useState(0);
   const [unreadMoveOuts, setUnreadMoveOuts] = useState(0);
   const [unreadPayments, setUnreadPayments] = useState(0);
-  
+  const [adminName, setAdminName] = useState('');
+
+  const { width } = useWindowDimensions();
+  const isDesktop = width >= 768;
+
+  async function fetchAdminProfile() {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const { data } = await supabase.from('users').select('full_name').eq('id', user.id).single();
+    if (data?.full_name) {
+      // Avoid double "Admin Admin Grace" if full_name already starts with Admin
+      const cleanName = data.full_name.replace(/^admin\s+/i, '');
+      setAdminName(`Admin ${cleanName}`);
+    }
+  }
+
   async function fetchApartments() {
     const { data, error } = await supabase
       .from('apartments')
@@ -37,6 +52,7 @@ export default function AdminScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      fetchAdminProfile();
       fetchApartments();
       fetchUnreadCount(); 
       fetchUnreadMoveOuts(); 
@@ -49,14 +65,23 @@ export default function AdminScreen() {
     router.replace('/auth/login');
   }
 
+  const cardStyle = [
+    styles.actionCard,
+    isDesktop ? { flexBasis: '22%', minWidth: 200, maxWidth: 280 } : { flex: 1 }
+  ];
+
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+    <ScrollView 
+      style={styles.outerContainer} 
+      contentContainerStyle={[styles.scrollContent, isDesktop && styles.desktopContent]}
+      showsVerticalScrollIndicator={false}
+    >
       
       {/* Top Header */}
       <View style={styles.topRow}>
         <View>
           <Text style={styles.headerGreeting}>Welcome back,</Text>
-          <Text style={styles.title}>Office Admin</Text>
+          <Text style={[styles.title, isDesktop && { fontSize: 32 }]}>{adminName || 'Office Admin'}</Text>
         </View>
         <TouchableOpacity onPress={handleLogout} style={styles.logoutButton}>
           <Text style={styles.logoutText}>Log Out</Text>
@@ -66,21 +91,21 @@ export default function AdminScreen() {
       {/* FINANCE SECTION */}
       <Text style={styles.sectionTitle}>Financial Operations</Text>
       <View style={styles.gridRow}>
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/water-billing')}>
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/water-billing')}>
           <View style={[styles.iconCircle, { backgroundColor: '#e0f2fe' }]}>
             <Text style={styles.gridIcon}>💧</Text>
           </View>
           <Text style={styles.gridText}>Water Billing</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/record-payment')}>
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/record-payment')}>
           <View style={[styles.iconCircle, { backgroundColor: '#dcfce7' }]}>
             <Text style={styles.gridIcon}>💵</Text>
           </View>
           <Text style={styles.gridText}>Record Payment</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/rent-reset')}>
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/rent-reset')}>
           <View style={[styles.iconCircle, { backgroundColor: '#fef3c7' }]}>
             <Text style={styles.gridIcon}>📅</Text>
           </View>
@@ -91,7 +116,7 @@ export default function AdminScreen() {
       {/* OPERATIONS SECTION */}
       <Text style={styles.sectionTitle}>Daily Operations</Text>
       <View style={styles.gridRow}>
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/verify-payments')}>
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/verify-payments')}>
           <View style={[styles.iconCircle, { backgroundColor: '#f3e8ff' }]}>
             <Text style={styles.gridIcon}>✅</Text>
           </View>
@@ -101,7 +126,7 @@ export default function AdminScreen() {
           )}
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/maintenance')}>
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/maintenance')}>
           <View style={[styles.iconCircle, { backgroundColor: '#fee2e2' }]}>
             <Text style={styles.gridIcon}>🛠️</Text>
           </View>
@@ -111,7 +136,7 @@ export default function AdminScreen() {
           )}
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/move-outs')}>
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/move-outs')}>
           <View style={[styles.iconCircle, { backgroundColor: '#ffedd5' }]}>
             <Text style={styles.gridIcon}>🚪</Text>
           </View>
@@ -124,34 +149,29 @@ export default function AdminScreen() {
 
       {/* PROPERTY MANAGEMENT SECTION */}
       <Text style={styles.sectionTitle}>Property Management</Text>
-      
-      {/* Row 1 */}
       <View style={styles.gridRow}>
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/add-apartment')}>
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/add-apartment')}>
           <View style={[styles.iconCircle, { backgroundColor: '#e2e8f0' }]}>
             <Text style={styles.gridIcon}>🏢</Text>
           </View>
           <Text style={styles.gridText}>Add Property</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/tenants')}>
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/tenants')}>
           <View style={[styles.iconCircle, { backgroundColor: '#e2e8f0' }]}>
             <Text style={styles.gridIcon}>👥</Text>
           </View>
           <Text style={styles.gridText}>Manage Tenants</Text>
         </TouchableOpacity>
-      </View>
-
-      {/* Row 2 - Fixed Reports Button */}
-      <View style={styles.gridRow}>
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/moved-out')}>
+        
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/moved-out')}>
           <View style={[styles.iconCircle, { backgroundColor: '#e2e8f0' }]}>
             <Text style={styles.gridIcon}>📁</Text>
           </View>
           <Text style={styles.gridText}>Archive</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.actionCard} onPress={() => router.push('/admin/reports')}>
+        <TouchableOpacity style={cardStyle} onPress={() => router.push('/admin/reports')}>
           <View style={[styles.iconCircle, { backgroundColor: '#e2e8f0' }]}>
             <Text style={styles.gridIcon}>📊</Text>
           </View>
@@ -164,7 +184,7 @@ export default function AdminScreen() {
         <Text style={styles.executeButtonText}>🔓 Execute Scheduled Move-Outs</Text>
       </TouchableOpacity>
 
-      {/* Apartments List */}
+      {/* Properties List */}
       <Text style={[styles.sectionTitle, { marginTop: 24 }]}>My Properties</Text>
       
       {loading ? (
@@ -172,35 +192,37 @@ export default function AdminScreen() {
       ) : apartments.length === 0 ? (
         <Text style={styles.emptyText}>No apartments added yet.</Text>
       ) : (
-        apartments.map((item) => (
-          <TouchableOpacity 
-            key={item.id}
-            style={styles.propertyCard}
-            onPress={() => {
-              router.push({ 
-                pathname: '/admin/apartment-details', 
-                params: { id: item.id, name: item.building_name } 
-              });
-            }}
-          >
-            <View style={styles.propertyHeader}>
-              <Text style={styles.propertyTitle}>{item.building_name}</Text>
-              <Text style={styles.propertyArrow}>➔</Text>
-            </View>
-            <Text style={styles.propertySubtitle}>📍 {item.location}</Text>
-            <View style={styles.propertyDivider} />
-            <View style={styles.propertyRow}>
-              <View>
-                <Text style={styles.propertyDetailLabel}>Rent Due</Text>
-                <Text style={styles.propertyDetailValue}>Day {item.rent_due_day}</Text>
+        <View style={isDesktop ? styles.propertiesGridDesktop : undefined}>
+          {apartments.map((item) => (
+            <TouchableOpacity 
+              key={item.id}
+              style={[styles.propertyCard, isDesktop && { width: '48%' }]}
+              onPress={() => {
+                router.push({ 
+                  pathname: '/admin/apartment-details', 
+                  params: { id: item.id, name: item.building_name } 
+                });
+              }}
+            >
+              <View style={styles.propertyHeader}>
+                <Text style={styles.propertyTitle}>{item.building_name}</Text>
+                <Text style={styles.propertyArrow}>➔</Text>
               </View>
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={styles.propertyDetailLabel}>Water Rate</Text>
-                <Text style={styles.propertyDetailValue}>KSh {item.water_rate_per_unit}/unit</Text>
+              <Text style={styles.propertySubtitle}>📍 {item.location}</Text>
+              <View style={styles.propertyDivider} />
+              <View style={styles.propertyRow}>
+                <View>
+                  <Text style={styles.propertyDetailLabel}>Rent Due</Text>
+                  <Text style={styles.propertyDetailValue}>Day {item.rent_due_day}</Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.propertyDetailLabel}>Water Rate</Text>
+                  <Text style={styles.propertyDetailValue}>KSh {item.water_rate_per_unit}/unit</Text>
+                </View>
               </View>
-            </View>
-          </TouchableOpacity>
-        ))
+            </TouchableOpacity>
+          ))}
+        </View>
       )}
       
       <View style={{ height: 60 }} />
@@ -209,26 +231,37 @@ export default function AdminScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc', padding: 16, paddingTop: 60 },
+  outerContainer: { flex: 1, backgroundColor: '#f8fafc' },
+  scrollContent: { padding: 16, paddingTop: Platform.OS === 'web' ? 20 : 60 },
+  desktopContent: { maxWidth: 1200, alignSelf: 'center', width: '100%', paddingHorizontal: 32, paddingTop: 32 },
+
   topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 },
   headerGreeting: { fontSize: 14, color: '#64748b', marginBottom: 4, fontWeight: '500' },
   title: { fontSize: 28, fontWeight: '800', color: '#0f172a', letterSpacing: -0.5 },
   logoutButton: { backgroundColor: '#fee2e2', paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20 },
   logoutText: { color: '#dc2626', fontWeight: 'bold', fontSize: 12 },
   sectionTitle: { fontSize: 16, fontWeight: '700', color: '#64748b', marginBottom: 12, textTransform: 'uppercase', letterSpacing: 0.5 },
-  gridRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 10, marginBottom: 24 },
-  actionCard: { flex: 1, backgroundColor: '#fff', padding: 16, borderRadius: 20, alignItems: 'center', shadowColor: '#64748b', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 10, elevation: 3, position: 'relative' },
+
+  gridRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginBottom: 24 },
+  actionCard: { 
+    backgroundColor: '#fff', 
+    padding: 16, 
+    borderRadius: 20, 
+    alignItems: 'center', 
+    shadowColor: '#64748b', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 10, elevation: 3, 
+    position: 'relative' 
+  },
   iconCircle: { width: 50, height: 50, borderRadius: 25, justifyContent: 'center', alignItems: 'center', marginBottom: 12 },
   gridIcon: { fontSize: 24 },
   gridText: { fontSize: 13, fontWeight: '700', color: '#1e293b', textAlign: 'center' },
-  executeButton: { backgroundColor: '#0f172a', marginTop: 8, paddingVertical: 16, borderRadius: 16, alignItems: 'center', shadowColor: '#0f172a', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 8, elevation: 4 },
+  executeButton: { backgroundColor: '#0f172a', marginTop: 8, paddingVertical: 16, borderRadius: 16, alignItems: 'center', elevation: 4 },
   executeButtonText: { color: '#fff', fontWeight: 'bold', fontSize: 15, letterSpacing: 0.5 },
   badge: { position: 'absolute', top: 12, right: 12, backgroundColor: '#ef4444', borderRadius: 10, minWidth: 20, height: 20, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 6, borderWidth: 2, borderColor: '#fff' },
   badgeText: { color: '#fff', fontSize: 10, fontWeight: '900' },
   
-  // Property List Styles
+  propertiesGridDesktop: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   emptyText: { textAlign: 'center', color: '#64748b', marginTop: 20, fontSize: 15 },
-  propertyCard: { backgroundColor: '#fff', padding: 20, borderRadius: 20, marginBottom: 16, shadowColor: '#64748b', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 10, elevation: 2 },
+  propertyCard: { backgroundColor: '#fff', padding: 20, borderRadius: 20, marginBottom: 16, elevation: 2, width: '100%' },
   propertyHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   propertyTitle: { fontSize: 20, fontWeight: '800', color: '#0f172a' },
   propertyArrow: { fontSize: 18, color: '#94a3b8', fontWeight: 'bold' },
